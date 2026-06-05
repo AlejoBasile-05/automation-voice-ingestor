@@ -1,0 +1,247 @@
+{
+  "name": "Inmosync - Telegram Voice Ingestor",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {
+          "download": false
+        }
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "4f814963-d6ee-4224-bec0-7c22c7ea1232",
+      "name": "📱 Escuchar Nuevo Lead (TG)",
+      "webhookId": "b7d3afbe-1e9c-4d25-9f4b-f74236dc8164",
+      "credentials": {
+        "telegramApi": {
+          "id": "AwrR3aJynMtpcjt3",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.message.voice.file_id }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "2b3ef4b3-a887-48a2-8821-12cc29d3734e",
+      "name": "📥 Descargar Binario (Audio)",
+      "webhookId": "68a5bf64-c3c0-41a3-8e73-4527cdd30afd",
+      "credentials": {
+        "telegramApi": {
+          "id": "AwrR3aJynMtpcjt3",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Iteramos sobre la data que viene del nodo anterior\nfor (const item of $input.all()) {\n  // Verificamos que exista el archivo binario llamado 'data'\n  if (item.binary && item.binary.data) {\n    // Le cambiamos el nombre y la extensión a la fuerza\n    item.binary.data.fileName = \"audio_agente.ogg\";\n    item.binary.data.fileExtension = \"ogg\";\n  }\n}\n\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ],
+      "id": "e4ade452-3bb5-4047-ab1f-d593e4e158af",
+      "name": "⚙️ Normalizar Formato (.ogg)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/audio/transcriptions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "model",
+              "value": "whisper-large-v3"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        640,
+        0
+      ],
+      "id": "1b11db8d-fb4c-4110-8355-39f5a29ef868",
+      "name": "🗣️ Groq: Transcribir (Whisper-v3)",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "k79G0dGbk3GVq0sd",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama-3.3-70b-versatile\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Sos el motor de extracción de datos de Inmosync, un CRM inmobiliario. Tu objetivo es leer transcripciones de agentes y extraer la información clave en formato JSON puro. Debes devolver SIEMPRE este formato, completando con nulo si un dato no está: {\\\"nombre_cliente\\\": \\\"\\\", \\\"presupuesto\\\": 0, \\\"interes\\\": \\\"comprar/alquilar\\\", \\\"accion_requerida\\\": \\\"\\\"}.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Transcripción a procesar: {{$json.text}}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        848,
+        0
+      ],
+      "id": "fd18f539-8fab-4681-8708-078a502e9169",
+      "name": "🧠 Llama 3.3: Extraer JSON Estricto",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "k79G0dGbk3GVq0sd",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extraemos el texto crudo que devolvió Groq\nconst rawContent = $input.first().json.choices[0].message.content;\n\n// Lo convertimos en un objeto JSON real y lo devolvemos\nreturn JSON.parse(rawContent);"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1056,
+        0
+      ],
+      "id": "bd6f69ed-1cbd-4883-b9ea-832897674985",
+      "name": "🧹 Parsear Estructura de Datos"
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "operation": "create",
+        "projectId": "score-leads-36418",
+        "collection": "clientes",
+        "columns": "nombre_cliente, presupuesto, interes, accion_requerida"
+      },
+      "type": "n8n-nodes-base.googleFirebaseCloudFirestore",
+      "typeVersion": 1.1,
+      "position": [
+        1264,
+        0
+      ],
+      "id": "384b1a5c-22a1-4594-b65d-257e16ed2def",
+      "name": "💾 Guardado en DB (Firestore)",
+      "credentials": {
+        "googleApi": {
+          "id": "gnIjs9nvTDYyR78o",
+          "name": "Google Firebase Cloud Firestore account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "📱 Escuchar Nuevo Lead (TG)": {
+      "main": [
+        [
+          {
+            "node": "📥 Descargar Binario (Audio)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📥 Descargar Binario (Audio)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Normalizar Formato (.ogg)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚙️ Normalizar Formato (.ogg)": {
+      "main": [
+        [
+          {
+            "node": "🗣️ Groq: Transcribir (Whisper-v3)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🗣️ Groq: Transcribir (Whisper-v3)": {
+      "main": [
+        [
+          {
+            "node": "🧠 Llama 3.3: Extraer JSON Estricto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 Llama 3.3: Extraer JSON Estricto": {
+      "main": [
+        [
+          {
+            "node": "🧹 Parsear Estructura de Datos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧹 Parsear Estructura de Datos": {
+      "main": [
+        [
+          {
+            "node": "💾 Guardado en DB (Firestore)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "f636b783-990f-48dc-94da-543cd29fc295",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a2dddd2286d95d93486a796a030bf2d7b9700c04a4f2d1341a1c9b888043a299"
+  },
+  "nodeGroups": [],
+  "id": "rM9oKjPmc5nnCAS7",
+  "tags": []
+}
